@@ -93,6 +93,18 @@ function getGamifiedTitle(result: AnalysisResult["result"]) {
   return { title: "🌱 서울말 향 1% 첨가", color: "from-blue-200 to-cyan-300", glow: "shadow-[0_0_30px_rgba(191,219,254,0.2)]" };
 }
 
+async function loadHistories(): Promise<HistoryItem[] | null> {
+  try {
+    const res = await fetch("http://localhost:8000/api/history");
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch (error) {
+    console.error("히스토리 로드 실패:", error);
+  }
+  return null;
+}
+
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -104,21 +116,16 @@ export default function Home() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
 
-  useEffect(() => {
-    fetchHistories();
-  }, []);
-
   const fetchHistories = async () => {
-    try {
-      const res = await fetch("http://localhost:8000/api/history");
-      if (res.ok) {
-        const data = await res.json();
-        setHistories(data);
-      }
-    } catch (error) {
-      console.error("히스토리 로드 실패:", error);
-    }
+    const data = await loadHistories();
+    if (data) setHistories(data);
   };
+
+  useEffect(() => {
+    loadHistories().then((data) => {
+      if (data) setHistories(data);
+    });
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -393,7 +400,7 @@ export default function Home() {
                   AI가 들은 문장 (STT)
                 </h3>
                 <p className="text-2xl md:text-3xl font-medium leading-relaxed text-white">
-                  "{result.transcript}"
+                  &quot;{result.transcript}&quot;
                 </p>
               </div>
 
@@ -419,7 +426,7 @@ export default function Home() {
                         cursor={{ fill: 'rgba(255,255,255,0.02)' }}
                         contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.9)', backdropFilter: 'blur(8px)', borderColor: '#1e293b', borderRadius: '16px', color: '#fff' }}
                         itemStyle={{ color: '#fff', fontWeight: 600 }}
-                        formatter={(value: number) => [`${value}%`, '농도']}
+                        formatter={(value) => [`${value}%`, '농도']}
                       />
                       <Bar dataKey="value" radius={[0, 8, 8, 0]} barSize={28}>
                         {chartData.map((entry, index) => (
@@ -476,7 +483,7 @@ export default function Home() {
                       </div>
                     </div>
                     <p className="text-slate-300 font-medium line-clamp-3 group-hover:text-white transition-colors leading-relaxed">
-                      "{item.transcript}"
+                      &quot;{item.transcript}&quot;
                     </p>
                   </div>
                 );
