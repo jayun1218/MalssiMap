@@ -2,15 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { UploadCloud, FileAudio, Loader2, MapPin, Mic, Square, X, History, Clock, Sparkles } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell
-} from "recharts";
+import DialectMap from "./_components/DialectMap";
 
 type AnalysisResult = {
   transcript: string;
@@ -40,17 +32,6 @@ type HistoryItem = {
   standard: number;
   created_at: string;
 };
-
-const regionLabels: Record<string, string> = {
-  gyeongsang: "경상도",
-  jeolla: "전라도",
-  chungcheong: "충청도",
-  gangwon: "강원도",
-  jeju: "제주도",
-  standard: "표준어",
-};
-
-const colors = ["#3b82f6", "#8b5cf6", "#ec4899", "#10b981", "#84cc16", "#f59e0b"];
 
 // 칭호 부여 로직
 function getGamifiedTitle(result: AnalysisResult["result"]) {
@@ -218,13 +199,6 @@ export default function Home() {
       setIsLoading(false);
     }
   };
-
-  const chartData = result
-    ? Object.entries(result.result).map(([key, value]) => ({
-        name: regionLabels[key],
-        value: Math.round(value * 100),
-      }))
-    : [];
 
   const titleData = result ? getGamifiedTitle(result.result) : null;
 
@@ -400,52 +374,26 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Transcript Card */}
-              <div className="bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-3xl p-8 shadow-xl relative overflow-hidden group h-full">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
-                <h3 className="text-slate-400 font-medium mb-6 text-sm uppercase tracking-widest flex items-center">
-                  <Mic className="w-4 h-4 mr-2" />
-                  AI가 들은 문장 (STT)
-                </h3>
-                <p className="text-2xl md:text-3xl font-medium leading-relaxed text-white">
-                  &quot;{result.transcript}&quot;
-                </p>
-              </div>
+            {/* Transcript Card */}
+            <div className="bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-3xl p-8 shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
+              <h3 className="text-slate-400 font-medium mb-6 text-sm uppercase tracking-widest flex items-center">
+                <Mic className="w-4 h-4 mr-2" />
+                AI가 들은 문장 (STT)
+              </h3>
+              <p className="text-2xl md:text-3xl font-medium leading-relaxed text-white">
+                &quot;{result.transcript}&quot;
+              </p>
+            </div>
 
-              {/* Chart Card */}
-              <div className="bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-3xl p-8 shadow-xl relative overflow-hidden group">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
-                <h3 className="text-slate-400 font-medium mb-6 text-sm uppercase tracking-widest flex items-center">
-                  <MapPin className="w-4 h-4 mr-2" />
-                  사투리 농도 분석
-                </h3>
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 20 }}>
-                      <XAxis type="number" hide />
-                      <YAxis 
-                        dataKey="name" 
-                        type="category" 
-                        axisLine={false} 
-                        tickLine={false} 
-                        tick={{ fill: '#94a3b8', fontSize: 14, fontWeight: 500 }}
-                      />
-                      <Tooltip 
-                        cursor={{ fill: 'rgba(255,255,255,0.02)' }}
-                        contentStyle={{ backgroundColor: 'rgba(15, 23, 42, 0.9)', backdropFilter: 'blur(8px)', borderColor: '#1e293b', borderRadius: '16px', color: '#fff' }}
-                        itemStyle={{ color: '#fff', fontWeight: 600 }}
-                        formatter={(value) => [`${value}%`, '농도']}
-                      />
-                      <Bar dataKey="value" radius={[0, 8, 8, 0]} barSize={28}>
-                        {chartData.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
+            {/* Map Card */}
+            <div className="bg-slate-900/60 backdrop-blur-md border border-slate-800/80 rounded-3xl p-6 md:p-8 shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-3xl -mr-10 -mt-10"></div>
+              <h3 className="text-slate-400 font-medium mb-6 text-sm uppercase tracking-widest flex items-center">
+                <MapPin className="w-4 h-4 mr-2" />
+                사투리 지도
+              </h3>
+              <DialectMap probabilities={result.result} />
             </div>
           </div>
         )}
