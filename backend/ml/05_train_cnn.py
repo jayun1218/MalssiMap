@@ -3,6 +3,9 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from regions import NUM_CLASSES
 
 def ensure_dir(directory):
     if not os.path.exists(directory):
@@ -10,7 +13,7 @@ def ensure_dir(directory):
 
 # CNN 모델 정의
 class DialectCNN(nn.Module):
-    def __init__(self, num_classes=4):
+    def __init__(self, num_classes=NUM_CLASSES):
         super(DialectCNN, self).__init__()
         self.features = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=3, padding=1),
@@ -67,7 +70,7 @@ def main():
     
     # 3. 모델, 손실함수, 옵티마이저 초기화
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = DialectCNN(num_classes=4).to(device)
+    model = DialectCNN(num_classes=NUM_CLASSES).to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=0.001)
     

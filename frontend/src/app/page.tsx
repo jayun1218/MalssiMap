@@ -19,6 +19,8 @@ type AnalysisResult = {
     gyeongsang: number;
     jeolla: number;
     chungcheong: number;
+    gangwon: number;
+    jeju: number;
     standard: number;
   };
 };
@@ -29,6 +31,8 @@ type HistoryItem = {
   gyeongsang: number;
   jeolla: number;
   chungcheong: number;
+  gangwon: number;
+  jeju: number;
   standard: number;
   created_at: string;
 };
@@ -37,10 +41,12 @@ const regionLabels: Record<string, string> = {
   gyeongsang: "경상도",
   jeolla: "전라도",
   chungcheong: "충청도",
+  gangwon: "강원도",
+  jeju: "제주도",
   standard: "표준어",
 };
 
-const colors = ["#3b82f6", "#8b5cf6", "#ec4899", "#10b981"];
+const colors = ["#3b82f6", "#8b5cf6", "#ec4899", "#10b981", "#84cc16", "#f59e0b"];
 
 // 칭호 부여 로직
 function getGamifiedTitle(result: AnalysisResult["result"]) {
@@ -48,6 +54,8 @@ function getGamifiedTitle(result: AnalysisResult["result"]) {
     { name: "경상도", score: result.gyeongsang },
     { name: "전라도", score: result.jeolla },
     { name: "충청도", score: result.chungcheong },
+    { name: "강원도", score: result.gangwon },
+    { name: "제주도", score: result.jeju },
     { name: "표준어", score: result.standard }
   ];
   
@@ -68,6 +76,16 @@ function getGamifiedTitle(result: AnalysisResult["result"]) {
     if (percent >= 80) return { title: "🪨 여유만만 충청도 양반", color: "from-emerald-500 to-teal-500", glow: "shadow-[0_0_50px_rgba(16,185,129,0.4)]" };
     if (percent >= 50) return { title: "🍵 은은한 충청도 바이브", color: "from-emerald-400 to-teal-400", glow: "shadow-[0_0_40px_rgba(52,211,153,0.3)]" };
     return { title: "🌱 충청도 향 1% 첨가", color: "from-emerald-200 to-teal-300", glow: "shadow-[0_0_30px_rgba(110,231,183,0.2)]" };
+  }
+  if (top.name === "강원도") {
+    if (percent >= 80) return { title: "⛰️ 산골 깊은 찐 강원도 네이티브", color: "from-lime-500 to-green-600", glow: "shadow-[0_0_50px_rgba(132,204,22,0.4)]" };
+    if (percent >= 50) return { title: "🥔 포슬포슬 강원도 바이브", color: "from-lime-400 to-green-500", glow: "shadow-[0_0_40px_rgba(163,230,53,0.3)]" };
+    return { title: "🌱 강원도 향 1% 첨가", color: "from-lime-200 to-green-300", glow: "shadow-[0_0_30px_rgba(190,242,100,0.2)]" };
+  }
+  if (top.name === "제주도") {
+    if (percent >= 80) return { title: "🍊 뀰맛 나는 제주도 네이티브", color: "from-pink-500 to-rose-500", glow: "shadow-[0_0_50px_rgba(236,72,153,0.4)]" };
+    if (percent >= 50) return { title: "🌺 동백꽃 핀 제주도 바이브", color: "from-pink-400 to-rose-400", glow: "shadow-[0_0_40px_rgba(244,114,182,0.3)]" };
+    return { title: "🌱 제주도 향 1% 첨가", color: "from-pink-200 to-rose-300", glow: "shadow-[0_0_30px_rgba(249,168,212,0.2)]" };
   }
   // 표준어
   if (percent >= 80) return { title: "🤖 서울깍쟁이 AI 아나운서", color: "from-blue-500 to-cyan-500", glow: "shadow-[0_0_50px_rgba(59,130,246,0.4)]" };
@@ -435,6 +453,8 @@ export default function Home() {
                   { name: "경상도", score: item.gyeongsang, color: "text-red-400", bg: "bg-red-500/10", border: "border-red-500/20" },
                   { name: "전라도", score: item.jeolla, color: "text-purple-400", bg: "bg-purple-500/10", border: "border-purple-500/20" },
                   { name: "충청도", score: item.chungcheong, color: "text-emerald-400", bg: "bg-emerald-500/10", border: "border-emerald-500/20" },
+                  { name: "강원도", score: item.gangwon, color: "text-lime-400", bg: "bg-lime-500/10", border: "border-lime-500/20" },
+                  { name: "제주도", score: item.jeju, color: "text-pink-400", bg: "bg-pink-500/10", border: "border-pink-500/20" },
                   { name: "표준어", score: item.standard, color: "text-blue-400", bg: "bg-blue-500/10", border: "border-blue-500/20" }
                 ];
                 

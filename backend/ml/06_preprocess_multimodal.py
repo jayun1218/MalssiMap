@@ -5,6 +5,9 @@ import numpy as np
 import torch
 import json
 from sklearn.model_selection import GroupShuffleSplit
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from regions import LABEL_MAP
 
 def ensure_dir(directory):
     if not os.path.exists(directory):
@@ -54,7 +57,7 @@ def main():
         print("❌ metadata.csv 파일을 찾을 수 없습니다. 01_generate_dummy.py를 먼저 실행하세요.")
         return
 
-    label_map = {"gyeongsang": 0, "jeolla": 1, "chungcheong": 2, "standard": 3}
+    label_map = LABEL_MAP
     
     audio_features = []
     texts = []
