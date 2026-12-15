@@ -2,7 +2,7 @@ import os
 import csv
 import librosa
 import numpy as np
-from sklearn.model_selection import GroupShuffleSplit
+from split_utils import split_indices
 
 def ensure_dir(directory):
     if not os.path.exists(directory):
@@ -34,6 +34,7 @@ def main():
     features = []
     labels = []
     groups = [] # 화자 ID 보관 (GroupShuffleSplit 용)
+    splits = []  # metadata.csv 에 split 열이 있으면 사용
 
     # 1. 데이터 로드 및 특징 추출
     print("오디오 파일에서 MFCC 추출 중...")
@@ -52,6 +53,7 @@ def main():
             features.append(mfcc_vector)
             labels.append(region)
             groups.append(speaker_id)
+            splits.append(row.get("split", ""))
             
     X = np.array(features)
     y = np.array(labels)
@@ -59,8 +61,7 @@ def main():
     
     # 2. 화자 독립(Speaker Independent) 데이터셋 분할
     # 같은 화자(speaker_id)의 데이터가 Train과 Test에 섞이지 않도록 분할합니다.
-    gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    train_idx, test_idx = next(gss.split(X, y, groups))
+    train_idx, test_idx = split_indices(splits, X, y, groups)
     
     X_train, X_test = X[train_idx], X[test_idx]
     y_train, y_test = y[train_idx], y[test_idx]

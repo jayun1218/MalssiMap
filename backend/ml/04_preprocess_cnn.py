@@ -3,7 +3,7 @@ import csv
 import librosa
 import numpy as np
 import torch
-from sklearn.model_selection import GroupShuffleSplit
+from split_utils import split_indices
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from regions import LABEL_MAP
@@ -48,6 +48,7 @@ def main():
     features = []
     labels = []
     groups = []
+    splits = []  # metadata.csv 에 split 열이 있으면 사용
 
     print("오디오 파일에서 Mel-Spectrogram 추출 중...")
     with open(csv_filepath, mode='r', encoding='utf-8') as f:
@@ -64,6 +65,7 @@ def main():
             features.append(mel_spec)
             labels.append(label_map[region])
             groups.append(speaker_id)
+            splits.append(row.get("split", ""))
             
     X = np.array(features)
     y = np.array(labels)
@@ -74,8 +76,7 @@ def main():
     X = np.expand_dims(X, axis=1)
     
     # 화자 독립 분할
-    gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    train_idx, test_idx = next(gss.split(X, y, groups))
+    train_idx, test_idx = split_indices(splits, X, y, groups)
     
     X_train, X_test = X[train_idx], X[test_idx]
     y_train, y_test = y[train_idx], y[test_idx]
