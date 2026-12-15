@@ -69,9 +69,10 @@ def print_report(m):
           f"화자 단위 정확도 {m['speaker_accuracy']*100:.1f}% ({m['n']}개 발화, 화자 {m['n_speakers']}명)")
     names = [REGION_NAMES_KO[r] for r in REGIONS]
     print("   혼동 행렬 (행=정답, 열=예측)")
-    print("          " + " ".join(f"{n:>5}" for n in names))
+    # 지역 이름은 모두 한글 3글자(화면 폭 6칸)라 숫자 칸을 7칸으로 맞춤
+    print(" " * 10 + "".join(" " + n for n in names))
     for n, row in zip(names, m["confusion"]):
-        print(f"   {n:>5} " + " ".join(f"{v:>6}" for v in row))
+        print("   " + n + " " + "".join(f"{v:>7}" for v in row))
 
 
 def train_head(data, *, hidden=256, dropout=0.3, epochs=40, batch_size=64, lr=1e-3,
@@ -96,7 +97,11 @@ def train_head(data, *, hidden=256, dropout=0.3, epochs=40, batch_size=64, lr=1e
     weights = torch.where(counts > 0, counts.sum() / (k * counts.clamp_min(1)), torch.zeros_like(counts))
 
     head = DialectHead(data["n_layers"], data["feat_dim"], k, hidden=hidden, dropout=dropout).to(device)
-    opt = torch.optim.AdamW(head.parameters(), lr=lr, weight_decay=weight_decay)
+    # 레이어 가중치와 LayerNorm 은 weight decay 를 걸지 않음 (0 쪽으로 끌려가 레이어 선택이 무뎌지지 않게)
+    no_decay = [p_ for n_, p_ in head.named_parameters() if n_ == "layer_logits" or n_.startswith("norm.")]
+    decay = [p_ for n_, p_ in head.named_parameters() if not (n_ == "layer_logits" or n_.startswith("norm."))]
+    opt = torch.optim.AdamW([{"params": decay, "weight_decay": weight_decay},
+                             {"params": no_decay, "weight_decay": 0.0}], lr=lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(1, epochs))
     loss_fn = nn.CrossEntropyLoss(weight=weights.to(device), label_smoothing=label_smoothing)
     loader = DataLoader(TensorDataset(tr["x"], tr["y"]), batch_size=batch_size, shuffle=True)
@@ -139,7 +144,7 @@ def train_head(data, *, hidden=256, dropout=0.3, epochs=40, batch_size=64, lr=1e
     head = head.to("cpu")
     head.load_state_dict(best_state)
     metrics = {"best_epoch": best_epoch, "history": history,
-               "layer_weights": [float(w) for w in head.layer_weights()]}
+               "layer_weights": [float(w) for w in head.layer_weights().detach()]}
     if has_valid:
         metrics["valid"] = evaluate(head, va["x"], va["y"], va["speakers"])
     metrics["train"] = evaluate(head, tr["x"], tr["y"], tr["speakers"])
