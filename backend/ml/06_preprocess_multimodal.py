@@ -4,7 +4,7 @@ import librosa
 import numpy as np
 import torch
 import json
-from sklearn.model_selection import GroupShuffleSplit
+from split_utils import split_indices
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from regions import LABEL_MAP
@@ -63,6 +63,7 @@ def main():
     texts = []
     labels = []
     groups = []
+    splits = []  # metadata.csv 에 split 열이 있으면 사용
 
     # 1. 파일 읽기
     with open(csv_filepath, mode='r', encoding='utf-8') as f:
@@ -80,6 +81,7 @@ def main():
             texts.append(transcript)
             labels.append(label_map[region])
             groups.append(speaker_id)
+            splits.append(row.get("split", ""))
             
     # 2. 텍스트 전처리 (Vocab 생성)
     char2idx = build_vocab(texts)
@@ -99,8 +101,7 @@ def main():
     groups = np.array(groups)
     
     # 3. 화자 독립 분할
-    gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    train_idx, test_idx = next(gss.split(X_audio, y, groups))
+    train_idx, test_idx = split_indices(splits, X_audio, y, groups)
     
     # 4. PyTorch Tensor 변환 및 저장
     torch.save(torch.tensor(X_audio[train_idx], dtype=torch.float32), os.path.join(processed_data_dir, "X_audio_train.pt"))
