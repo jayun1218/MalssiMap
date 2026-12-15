@@ -1,8 +1,8 @@
 import os
-import shutil
 import tempfile
 import whisper
-from fastapi import FastAPI, File, UploadFile, Depends
+from fastapi import FastAPI, File, UploadFile, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Dict, List
@@ -24,13 +24,49 @@ app = FastAPI(
     version="0.1.0"
 )
 
+# 업로드 크기 상한 (MB). 공개 서버에서 너무 큰 파일로 메모리·디스크를 채우지 못하게 합니다.
+MAX_UPLOAD_BYTES = int(float(os.environ.get("MALSSI_MAX_UPLOAD_MB", "20")) * 1024 * 1024)
+_CHUNK = 1024 * 1024
+
+
+def _too_large_detail():
+    return f"파일이 너무 커요 (최대 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB)."
+
+
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next):
+    # 업로드 본문을 다 받기 전에 Content-Length 로 먼저 거릅니다 (폼 머리글 몫으로 1MB 여유)
+    length = request.headers.get("content-length")
+    if request.method == "POST" and length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + _CHUNK:
+        return JSONResponse(status_code=413, content={"detail": _too_large_detail()})
+    return await call_next(request)
+
+
+# ---------------------------------------------------------------------------
+# CORS
+#   - MALSSI_CORS_ORIGINS: 허용할 프론트 주소를 쉼표로 (예: https://malssimap.vercel.app)
+#     비워 두면 모든 주소를 허용합니다 (로컬 개발용).
+#   - MALSSI_CORS_ORIGIN_REGEX: 미리보기 배포처럼 주소가 바뀌는 경우 정규식
+#     (예: https://malssimap(-[a-z0-9-]+)?\.vercel\.app)
+#   쿠키를 쓰지 않으므로 credentials 는 끕니다.
+#   CORS 는 가장 바깥에 두어야 413 같은 오류 응답에도 헤더가 붙습니다 (나중에 더한 미들웨어가 바깥).
+# ---------------------------------------------------------------------------
+def _cors_origins():
+    raw = os.environ.get("MALSSI_CORS_ORIGINS", "").strip()
+    if not raw or raw == "*":
+        return ["*"]
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_cors_origins(),
+    allow_origin_regex=os.environ.get("MALSSI_CORS_ORIGIN_REGEX") or None,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
 
 # ---------------------------------------------------------------------------
 # 모델 로드
@@ -106,8 +142,16 @@ class HistoryResponse(BaseModel):
 @app.post("/api/analyze", response_model=AnalysisResponse)
 async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_db)):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_file:
-        shutil.copyfileobj(file.file, temp_file)
         temp_file_path = temp_file.name
+        size = 0
+        while chunk := file.file.read(_CHUNK):
+            size += len(chunk)
+            if size > MAX_UPLOAD_BYTES:
+                break
+            temp_file.write(chunk)
+    if size > MAX_UPLOAD_BYTES:
+        os.remove(temp_file_path)
+        raise HTTPException(status_code=413, detail=_too_large_detail())
 
     try:
         # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
@@ -161,3 +205,9 @@ def get_history(db: Session = Depends(get_db)):
     # 최신 기록 10개 반환
     histories = db.query(models.AnalysisHistory).order_by(models.AnalysisHistory.created_at.desc()).limit(10).all()
     return histories
+
+
+@app.get("/api/health")
+def health():
+    """배포 플랫폼의 상태 확인용. 모델이 다 로드된 뒤에야 서버가 뜨므로 200이면 준비된 것입니다."""
+    return {"status": "ok", "model_ready": dialect_classifier is not None, "whisper": whisper_size}

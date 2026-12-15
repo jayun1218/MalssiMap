@@ -61,6 +61,48 @@ npm run dev
 ```
 이후 브라우저에서 `http://localhost:3000`에 접속하여 서비스를 이용할 수 있습니다.
 
+## ☁️ 배포하기 (공개 주소로 띄우기)
+
+프론트(Next.js)와 백엔드(FastAPI + Whisper)를 따로 올립니다. 백엔드는 PyTorch와 Whisper를 메모리에 올리므로 **RAM 2GB 이상**인 곳을 쓰세요 (512MB 무료 인스턴스에서는 뜨지 않습니다).
+
+### 환경 변수
+| 위치 | 이름 | 설명 |
+|---|---|---|
+| 프론트 | `NEXT_PUBLIC_API_URL` | 백엔드 공개 주소 (예: `https://malssimap-api.example.com`). 빌드할 때 코드에 박히므로 바꾸면 다시 배포해야 합니다. 비우면 `http://localhost:8000` |
+| 백엔드 | `MALSSI_CORS_ORIGINS` | 허용할 프론트 주소, 쉼표로 여러 개 (예: `https://malssimap.vercel.app`). 비우면 모두 허용(로컬 개발용) |
+| 백엔드 | `MALSSI_CORS_ORIGIN_REGEX` | 미리보기 배포처럼 바뀌는 주소용 정규식 (선택) |
+| 백엔드 | `MALSSI_MAX_UPLOAD_MB` | 업로드 크기 상한, 기본 20 |
+| 백엔드 | `MALSSI_DATABASE_URL` | DB 주소, 기본 `sqlite:///./malssi.db` |
+| 백엔드 | `MALSSI_MODEL_PATH`, `MALSSI_WHISPER_MODEL` | 학습된 모델 경로와, 모델이 없을 때 쓸 Whisper 크기 |
+
+예시는 `frontend/.env.example`, `backend/.env.example`에 있습니다.
+
+### 1. 백엔드 (Docker)
+`backend/Dockerfile`은 CPU 전용 PyTorch와 서버에 필요한 패키지만(`requirements-server.txt`) 설치하고, Whisper 가중치를 이미지 안에 미리 받아 둡니다. 컨테이너는 `PORT` 환경 변수(기본 8000)로 뜹니다.
+```bash
+docker build -t malssimap-api backend
+docker run -p 8000:8000 -e MALSSI_CORS_ORIGINS=http://localhost:3000 malssimap-api
+curl http://localhost:8000/api/health
+```
+- 학습된 모델 없이 올리면 지금처럼 **예시 결과**를 돌려줍니다 (`model_ready: false`).
+- 학습된 모델을 쓰려면 `backend/models/dialect_whisper_head.pt`를 넣고 그 모델이 쓴 크기로 빌드하세요: `docker build --build-arg WHISPER_MODEL=base -t malssimap-api backend`. (`models/`는 git에 올라가지 않으므로 GitHub에서 바로 빌드하는 호스팅에는 따로 넣어야 합니다.)
+- SQLite 기록은 컨테이너 안에 저장돼서, 다시 배포하거나 재시작하면 사라집니다.
+
+GitHub 저장소에서 바로 빌드하는 호스팅이라면 **작업 폴더(빌드 경로)를 `backend`**로, 빌드 방식을 **Dockerfile**로, 포트를 **8000**으로 정하면 됩니다. Google Cloud Run이라면 로컬에서 한 줄로 올릴 수 있습니다.
+```bash
+gcloud run deploy malssimap-api --source backend --region asia-northeast3 \
+  --memory 2Gi --cpu 1 --allow-unauthenticated
+```
+
+### 2. 프론트 (Vercel 등)
+1. 저장소를 가져오고 **Root Directory를 `frontend`**로 정합니다.
+2. 환경 변수 `NEXT_PUBLIC_API_URL`에 1단계에서 받은 백엔드 주소를 넣고 배포합니다.
+3. 받은 프론트 주소를 백엔드의 `MALSSI_CORS_ORIGINS`에 넣고 백엔드를 다시 배포합니다.
+
+배포 뒤 `https://<백엔드 주소>/api/health`가 `{"status":"ok"}`를 돌려주는지, 프론트에서 업로드→결과→지도까지 되는지 확인하세요.
+
+> 최근 기록(`/api/history`)은 방문한 모든 사람에게 보입니다. 공개 주소로 띄울 때 참고하세요.
+
 ## 🧠 머신러닝 파이프라인 가이드 (Whisper 인코더 + 분류 헤드)
 Whisper 인코더는 그대로 두고(학습하지 않음) 그 위의 작은 분류 헤드만 학습합니다. 인코더 특징을 한 번 뽑아 두면 헤드 학습은 CPU에서도 몇 분이면 끝납니다.
 

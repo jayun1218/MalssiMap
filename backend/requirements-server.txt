@@ -1,0 +1,9 @@
+# 서버(main.py)만 돌리는 데 필요한 패키지. 학습 스크립트(ml/)까지 쓰려면 requirements.txt 를 설치하세요.
+# torch 는 Dockerfile 에서 CPU 전용 빌드를 먼저 설치합니다.
+fastapi
+uvicorn
+python-multipart
+sqlalchemy
+numpy
+torch
+openai-whisper
