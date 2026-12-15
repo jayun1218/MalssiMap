@@ -84,8 +84,10 @@ class AnalysisResponse(BaseModel):
     result: Dict[str, float]
     # False 면 학습된 모델이 없거나 소리를 못 찾아서 result 가 예시/균등 값
     model_ready: bool = False
-    # 사용한 모델 설명 (예: "whisper-base + head") 또는 실패 이유
+    # 사용한 모델 설명 (예: "whisper-base + head")
     model: str = ""
+    # model_ready 가 False 일 때 화면에 보여 줄 안내 문구
+    notice: str = ""
 
 class HistoryResponse(BaseModel):
     id: int
@@ -118,16 +120,18 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
             transcript = "소리 없음"
 
         # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
-        model_ready, model_desc = False, "학습된 모델 없음 (예시 결과)"
+        model_ready, model_desc = False, "학습된 모델 없음"
+        notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
         final_result = dict(DEMO_RESULT)
         if dialect_classifier is not None:
             probs, n_clips = dialect_classifier.predict(audio)
             if probs is None:
                 final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
-                model_desc = "소리를 찾지 못함"
+                model_desc = f"whisper-{checkpoint['encoder']} + head"
+                notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
             else:
                 final_result = probs
-                model_ready = True
+                model_ready, notice = True, ""
                 model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
         confidence = max(final_result.values()) if model_ready else 0.0
 
@@ -146,6 +150,7 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
             result=final_result,
             model_ready=model_ready,
             model=model_desc,
+            notice=notice,
         )
     finally:
         if os.path.exists(temp_file_path):
