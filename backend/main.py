@@ -16,6 +16,7 @@ from datetime import datetime
 
 # DB 설정 가져오기
 import models
+from regions import REGIONS, NUM_CLASSES
 from database import engine, get_db
 
 # 테이블 자동 생성
@@ -41,7 +42,7 @@ print("Whisper model loaded!")
 
 # Multimodal Fusion 모델 정의
 class MultimodalFusion(nn.Module):
-    def __init__(self, vocab_size, num_classes=4):
+    def __init__(self, vocab_size, num_classes=NUM_CLASSES):
         super(MultimodalFusion, self).__init__()
         self.audio_net = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=3, padding=1),
@@ -95,7 +96,7 @@ mm_model = None
 model_path = os.path.join("models", "dialect_multimodal_model.pth")
 if os.path.exists(model_path):
     try:
-        mm_model = MultimodalFusion(vocab_size=vocab_size, num_classes=4)
+        mm_model = MultimodalFusion(vocab_size=vocab_size, num_classes=NUM_CLASSES)
         mm_model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu'), weights_only=True))
         mm_model.eval()
         print(f"✅ Multimodal Fusion model loaded from {model_path}")
@@ -116,6 +117,8 @@ class HistoryResponse(BaseModel):
     gyeongsang: float
     jeolla: float
     chungcheong: float
+    gangwon: float
+    jeju: float
     standard: float
     created_at: datetime
 
@@ -167,23 +170,21 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
                 logits = mm_model(audio_tensor, text_tensor)
                 probs = torch.softmax(logits, dim=1).squeeze().numpy()
             
-            classes = ["gyeongsang", "jeolla", "chungcheong", "standard"]
-            final_result = {cls_name: float(prob) for cls_name, prob in zip(classes, probs)}
+            final_result = {cls_name: float(prob) for cls_name, prob in zip(REGIONS, probs)}
         else:
             final_result = {
                 "gyeongsang": 0.82,
-                "jeolla": 0.08,
-                "chungcheong": 0.06,
-                "standard": 0.04
+                "jeolla": 0.06,
+                "chungcheong": 0.04,
+                "gangwon": 0.03,
+                "jeju": 0.02,
+                "standard": 0.03
             }
             
         # 3. 데이터베이스에 기록 저장
         db_history = models.AnalysisHistory(
             transcript=transcript,
-            gyeongsang=final_result.get("gyeongsang", 0.0),
-            jeolla=final_result.get("jeolla", 0.0),
-            chungcheong=final_result.get("chungcheong", 0.0),
-            standard=final_result.get("standard", 0.0)
+            **{region: final_result.get(region, 0.0) for region in REGIONS}
         )
         db.add(db_history)
         db.commit()

@@ -10,5 +10,7 @@ class AnalysisHistory(Base):
     gyeongsang = Column(Float)
     jeolla = Column(Float)
     chungcheong = Column(Float)
+    gangwon = Column(Float, default=0.0)
+    jeju = Column(Float, default=0.0)
     standard = Column(Float)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)

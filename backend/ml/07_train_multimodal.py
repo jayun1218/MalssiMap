@@ -3,6 +3,9 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from regions import NUM_CLASSES
 import json
 
 def ensure_dir(directory):
@@ -10,7 +13,7 @@ def ensure_dir(directory):
         os.makedirs(directory)
 
 class MultimodalFusion(nn.Module):
-    def __init__(self, vocab_size, num_classes=4):
+    def __init__(self, vocab_size, num_classes=NUM_CLASSES):
         super(MultimodalFusion, self).__init__()
         
         # 1. Audio Branch (CNN)
@@ -95,7 +98,7 @@ def main():
     test_loader = DataLoader(test_dataset, batch_size=8, shuffle=False)
     
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = MultimodalFusion(vocab_size=vocab_size, num_classes=4).to(device)
+    model = MultimodalFusion(vocab_size=vocab_size, num_classes=NUM_CLASSES).to(device)
     criterion = nn.CrossEntropyLoss()
     optimizer = optim.Adam(model.parameters(), lr=0.001)
     
