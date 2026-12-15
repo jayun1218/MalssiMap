@@ -1,8 +1,10 @@
+import asyncio
 import os
-import shutil
 import tempfile
 import whisper
-from fastapi import FastAPI, File, UploadFile, Depends
+from fastapi import FastAPI, File, UploadFile, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Dict, List
@@ -24,13 +26,49 @@ app = FastAPI(
     version="0.1.0"
 )
 
+# 업로드 크기 상한 (MB). 공개 서버에서 너무 큰 파일로 메모리·디스크를 채우지 못하게 합니다.
+MAX_UPLOAD_BYTES = int(float(os.environ.get("MALSSI_MAX_UPLOAD_MB", "20")) * 1024 * 1024)
+_CHUNK = 1024 * 1024
+
+
+def _too_large_detail():
+    return f"파일이 너무 커요 (최대 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB)."
+
+
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next):
+    # 업로드 본문을 다 받기 전에 Content-Length 로 먼저 거릅니다 (폼 머리글 몫으로 1MB 여유)
+    length = request.headers.get("content-length")
+    if request.method == "POST" and length and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + _CHUNK:
+        return JSONResponse(status_code=413, content={"detail": _too_large_detail()})
+    return await call_next(request)
+
+
+# ---------------------------------------------------------------------------
+# CORS
+#   - MALSSI_CORS_ORIGINS: 허용할 프론트 주소를 쉼표로 (예: https://malssimap.vercel.app)
+#     비워 두면 모든 주소를 허용합니다 (로컬 개발용).
+#   - MALSSI_CORS_ORIGIN_REGEX: 미리보기 배포처럼 주소가 바뀌는 경우 정규식
+#     (예: https://malssimap(-[a-z0-9-]+)?\.vercel\.app)
+#   쿠키를 쓰지 않으므로 credentials 는 끕니다.
+#   CORS 는 가장 바깥에 두어야 413 같은 오류 응답에도 헤더가 붙습니다 (나중에 더한 미들웨어가 바깥).
+# ---------------------------------------------------------------------------
+def _cors_origins():
+    raw = os.environ.get("MALSSI_CORS_ORIGINS", "").strip()
+    if not raw or raw == "*":
+        return ["*"]
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_cors_origins(),
+    allow_origin_regex=os.environ.get("MALSSI_CORS_ORIGIN_REGEX") or None,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
 
 # ---------------------------------------------------------------------------
 # 모델 로드
@@ -103,36 +141,59 @@ class HistoryResponse(BaseModel):
     class Config:
         from_attributes = True
 
+_analysis_lock = asyncio.Lock()
+
+
+def _run_analysis(audio_path):
+    """STT + 방언 분류. (transcript, result, model_ready, model_desc, notice) 를 돌려줍니다."""
+    # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
+    audio = whisper.load_audio(audio_path)
+
+    # 1. STT (Whisper)
+    result = whisper_model.transcribe(audio, language="ko")
+    transcript = result.get("text", "").strip()
+    if not transcript:
+        transcript = "소리 없음"
+
+    # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
+    model_ready, model_desc = False, "학습된 모델 없음"
+    notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
+    final_result = dict(DEMO_RESULT)
+    if dialect_classifier is not None:
+        probs, n_clips = dialect_classifier.predict(audio)
+        if probs is None:
+            final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
+            model_desc = f"whisper-{checkpoint['encoder']} + head"
+            notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
+        else:
+            final_result = probs
+            model_ready, notice = True, ""
+            model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
+    return transcript, final_result, model_ready, model_desc, notice
+
+
 @app.post("/api/analyze", response_model=AnalysisResponse)
 async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_db)):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_file:
-        shutil.copyfileobj(file.file, temp_file)
         temp_file_path = temp_file.name
+        size = 0
+        while chunk := file.file.read(_CHUNK):
+            size += len(chunk)
+            if size > MAX_UPLOAD_BYTES:
+                break
+            temp_file.write(chunk)
+    if size > MAX_UPLOAD_BYTES:
+        os.remove(temp_file_path)
+        raise HTTPException(status_code=413, detail=_too_large_detail())
 
     try:
-        # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
-        audio = whisper.load_audio(temp_file_path)
-
-        # 1. STT (Whisper)
-        result = whisper_model.transcribe(audio, language="ko")
-        transcript = result.get("text", "").strip()
-        if not transcript:
-            transcript = "소리 없음"
-
-        # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
-        model_ready, model_desc = False, "학습된 모델 없음"
-        notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
-        final_result = dict(DEMO_RESULT)
-        if dialect_classifier is not None:
-            probs, n_clips = dialect_classifier.predict(audio)
-            if probs is None:
-                final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
-                model_desc = f"whisper-{checkpoint['encoder']} + head"
-                notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
-            else:
-                final_result = probs
-                model_ready, notice = True, ""
-                model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
+        # 무거운 계산은 스레드에서, 한 번에 하나씩 돌립니다.
+        #   - 이벤트 루프를 막지 않아 분석 중에도 /api/history, /api/health 가 바로 응답합니다.
+        #   - CPU 1개짜리 서버에서 여러 분석이 동시에 돌며 서로 느려지거나 메모리를 넘기지 않게 합니다.
+        async with _analysis_lock:
+            transcript, final_result, model_ready, model_desc, notice = await run_in_threadpool(
+                _run_analysis, temp_file_path
+            )
         confidence = max(final_result.values()) if model_ready else 0.0
 
         # 3. 데이터베이스에 기록 저장
@@ -161,3 +222,9 @@ def get_history(db: Session = Depends(get_db)):
     # 최신 기록 10개 반환
     histories = db.query(models.AnalysisHistory).order_by(models.AnalysisHistory.created_at.desc()).limit(10).all()
     return histories
+
+
+@app.get("/api/health")
+def health():
+    """배포 플랫폼의 상태 확인용. 모델이 다 로드된 뒤에야 서버가 뜨므로 200이면 준비된 것입니다."""
+    return {"status": "ok", "model_ready": dialect_classifier is not None, "whisper": whisper_size}

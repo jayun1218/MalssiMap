@@ -1,0 +1,15 @@
+# gcloud run deploy --source backend 가 업로드할 때 뺄 파일.
+# 이 파일이 있으면 .gitignore 대신 이것만 봅니다. 학습된 방언 모델(models/*.pt)은 일부러 포함합니다.
+.gcloudignore
+.git
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.db
+data/
+ml/
+models/*.pkl
+models/*.pth
+models/*.json

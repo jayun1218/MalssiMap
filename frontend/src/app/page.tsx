@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { UploadCloud, FileAudio, Loader2, MapPin, Mic, Square, X, History, Clock, Sparkles } from "lucide-react";
 import DialectMap from "./_components/DialectMap";
+import { apiUrl } from "@/lib/api";
 
 type AnalysisResult = {
   transcript: string;
@@ -80,7 +81,7 @@ function getGamifiedTitle(result: AnalysisResult["result"]) {
 
 async function loadHistories(): Promise<HistoryItem[] | null> {
   try {
-    const res = await fetch("http://localhost:8000/api/history");
+    const res = await fetch(apiUrl("/api/history"));
     if (res.ok) {
       return await res.json();
     }
@@ -180,11 +181,15 @@ export default function Home() {
     formData.append("file", file);
 
     try {
-      const response = await fetch("http://localhost:8000/api/analyze", {
+      const response = await fetch(apiUrl("/api/analyze"), {
         method: "POST",
         body: formData,
       });
 
+      if (response.status === 413) {
+        alert("파일이 너무 커요. 더 짧은 녹음으로 다시 시도해 주세요.");
+        return;
+      }
       if (!response.ok) {
         throw new Error("서버 응답 오류");
       }
