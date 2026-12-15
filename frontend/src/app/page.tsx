@@ -394,7 +394,8 @@ export default function Home() {
                 사투리 지도
                 {result.model_ready === false && (
                   <span className="ml-3 normal-case tracking-normal text-xs font-semibold text-amber-300/90 bg-amber-400/10 border border-amber-400/30 rounded-full px-2.5 py-0.5">
-                    예시 결과
+                    {/* 소리를 못 찾으면 서버가 6개 지역 같은 확률을 돌려줍니다 */}
+                    {new Set(Object.values(result.result)).size === 1 ? "판단하지 못했어요" : "예시 결과"}
                   </span>
                 )}
               </h3>
