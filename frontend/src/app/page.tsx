@@ -392,6 +392,11 @@ export default function Home() {
               <h3 className="text-slate-400 font-medium mb-6 text-sm uppercase tracking-widest flex items-center">
                 <MapPin className="w-4 h-4 mr-2" />
                 사투리 지도
+                {result.model_ready === false && (
+                  <span className="ml-3 normal-case tracking-normal text-xs font-semibold text-amber-300/90 bg-amber-400/10 border border-amber-400/30 rounded-full px-2.5 py-0.5">
+                    예시 결과
+                  </span>
+                )}
               </h3>
               <DialectMap probabilities={result.result} />
             </div>

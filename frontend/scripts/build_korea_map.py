@@ -27,12 +27,14 @@ SIDO_TO_REGION = {
     "KR-11": "standard",     # 서울특별시
     "KR-28": "standard",     # 인천광역시
     "KR-41": "standard",     # 경기도
-    "KR-42": "gangwon",      # 강원특별자치도
+    "KR-42": "gangwon",      # 강원특별자치도 (옛 코드)
+    "KR-51": "gangwon",      # 강원특별자치도 (2023년 이후 코드)
     "KR-43": "chungcheong",  # 충청북도
     "KR-44": "chungcheong",  # 충청남도
     "KR-30": "chungcheong",  # 대전광역시
     "KR-50": "chungcheong",  # 세종특별자치시
-    "KR-45": "jeolla",       # 전북특별자치도
+    "KR-45": "jeolla",       # 전북특별자치도 (옛 코드)
+    "KR-52": "jeolla",       # 전북특별자치도 (2024년 이후 코드)
     "KR-46": "jeolla",       # 전라남도
     "KR-29": "jeolla",       # 광주광역시
     "KR-47": "gyeongsang",   # 경상북도
@@ -80,7 +82,10 @@ def main(src):
         props = feat["properties"]
         if props.get("adm0_a3") != "KOR":
             continue
-        region = SIDO_TO_REGION[props["iso_3166_2"]]
+        code = props.get("iso_3166_2")
+        region = SIDO_TO_REGION.get(code)
+        if region is None:
+            raise SystemExit(f"모르는 시도 코드 {code} ({props.get('name_ko')}): SIDO_TO_REGION 에 더해 주세요")
         geom = shapely.transform(shape(feat["geometry"]), mercator)
         for poly in polygons(geom):
             # 경도는 투영 전 값으로 판단
@@ -101,7 +106,9 @@ def main(src):
     for region in REGION_ORDER:
         merged = unary_union([shapely.transform(p, to_view).buffer(0.05) for p in grouped[region]])
         keep = [p for p in polygons(merged) if p.area >= MIN_ISLAND_AREA]
-        keep += [shapely.transform(p, to_view).buffer(0.6) for p in east_islands[region]]
+        # 작은 섬은 조금 키워서 보이게 하고, 겹치면 evenodd 로 구멍이 나지 않게 하나로 합칩니다
+        islands = unary_union([shapely.transform(p, to_view).buffer(0.6) for p in east_islands[region]])
+        keep += polygons(islands)
         simple = [p.simplify(SIMPLIFY, preserve_topology=True) for p in keep]
         d = "".join(
             ring_to_d(p.exterior.coords) + "".join(ring_to_d(i.coords) for i in p.interiors)

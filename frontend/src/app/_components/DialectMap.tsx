@@ -5,13 +5,14 @@ import { KOREA_REGION_SHAPES, KOREA_VIEWBOX, type RegionKey } from "./koreaRegio
 
 export type RegionProbabilities = Record<RegionKey, number>;
 
+// 순서는 backend/regions.py 의 REGIONS 와 칭호 카드(page.tsx)와 같습니다. 같은 확률이면 이 순서로 놓아요.
 const REGION_NAMES: Record<RegionKey, string> = {
-  standard: "표준어",
-  gangwon: "강원도",
-  chungcheong: "충청도",
-  jeolla: "전라도",
   gyeongsang: "경상도",
+  jeolla: "전라도",
+  chungcheong: "충청도",
+  gangwon: "강원도",
   jeju: "제주도",
+  standard: "표준어",
 };
 
 // 목록에만 보여 주는 묶음 설명 (지도는 이 시도들을 한 색으로 칠합니다)
@@ -55,8 +56,8 @@ export default function DialectMap({ probabilities }: { probabilities: RegionPro
   const ranked = (Object.keys(REGION_NAMES) as RegionKey[])
     .map((key) => ({ key, value: probabilities[key] ?? 0 }))
     .sort((a, b) => b.value - a.value);
-  // 1등과 2등이 거의 같으면(0.5%p 미만) 어느 한 곳만 강조하지 않습니다
-  const hasClearTop = ranked.length > 1 && ranked[0].value - ranked[1].value >= 0.005;
+  // 화면에 보이는 퍼센트가 1등과 2등이 같으면 어느 한 곳만 강조하지 않습니다
+  const hasClearTop = ranked.length > 1 && Math.round(ranked[0].value * 100) > Math.round(ranked[1].value * 100);
   const top = hasClearTop ? ranked[0].key : null;
 
   // 강조한 지역은 맨 위에 그려야 테두리가 이웃에 가리지 않습니다
@@ -71,7 +72,7 @@ export default function DialectMap({ probabilities }: { probabilities: RegionPro
         <svg
           viewBox={KOREA_VIEWBOX}
           className="w-full h-auto"
-          role="img"
+          role="group"
           aria-label={`지역별 사투리 확률 지도. ${ranked
             .map((r) => `${REGION_NAMES[r.key]} ${percent(r.value)}`)
             .join(", ")}`}
@@ -90,9 +91,13 @@ export default function DialectMap({ probabilities }: { probabilities: RegionPro
                 strokeWidth={isActive ? 2.5 : isTop ? 2 : 1.25}
                 strokeLinejoin="round"
                 className="transition-[fill] duration-700 cursor-pointer outline-none"
+                tabIndex={0}
+                aria-label={`${REGION_NAMES[shape.key]} ${percent(value)}`}
                 onMouseEnter={() => setActive(shape.key)}
                 onMouseLeave={() => setActive(null)}
-                onClick={() => setActive((cur) => (cur === shape.key ? null : shape.key))}
+                onFocus={() => setActive(shape.key)}
+                onBlur={() => setActive(null)}
+                onClick={() => setActive(shape.key)}
               >
                 <title>{`${REGION_NAMES[shape.key]} (${REGION_AREAS[shape.key]}) ${percent(value)}`}</title>
               </path>
@@ -159,9 +164,12 @@ export default function DialectMap({ probabilities }: { probabilities: RegionPro
           return (
             <li
               key={key}
+              tabIndex={0}
               onMouseEnter={() => setActive(key)}
               onMouseLeave={() => setActive(null)}
-              className={`rounded-2xl px-4 py-3 border transition-colors ${
+              onFocus={() => setActive(key)}
+              onBlur={() => setActive(null)}
+              className={`rounded-2xl px-4 py-3 border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
                 isActive
                   ? "bg-slate-800/80 border-slate-500"
                   : isTop

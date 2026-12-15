@@ -14,7 +14,7 @@
 - **히스토리 공유 API**: SQLite 기반의 가벼운 데이터베이스를 연동하여 최근 분석된 다른 유저들의 말씨 기록을 카드 형태로 실시간 조회
 
 ## 🛠 기술 스택
-- **Frontend**: Next.js (App Router), React, Tailwind CSS, Recharts, Lucide-react
+- **Frontend**: Next.js (App Router), React, Tailwind CSS, Lucide-react, SVG 지도(Natural Earth 시도 경계)
 - **Backend**: FastAPI, Python, SQLAlchemy, SQLite
 - **AI / ML**: PyTorch, OpenAI Whisper, Librosa, NumPy
 
