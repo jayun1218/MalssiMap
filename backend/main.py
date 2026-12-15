@@ -1,8 +1,10 @@
+import asyncio
 import os
 import tempfile
 import whisper
 from fastapi import FastAPI, File, UploadFile, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Dict, List
@@ -139,6 +141,37 @@ class HistoryResponse(BaseModel):
     class Config:
         from_attributes = True
 
+_analysis_lock = asyncio.Lock()
+
+
+def _run_analysis(audio_path):
+    """STT + 방언 분류. (transcript, result, model_ready, model_desc, notice) 를 돌려줍니다."""
+    # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
+    audio = whisper.load_audio(audio_path)
+
+    # 1. STT (Whisper)
+    result = whisper_model.transcribe(audio, language="ko")
+    transcript = result.get("text", "").strip()
+    if not transcript:
+        transcript = "소리 없음"
+
+    # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
+    model_ready, model_desc = False, "학습된 모델 없음"
+    notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
+    final_result = dict(DEMO_RESULT)
+    if dialect_classifier is not None:
+        probs, n_clips = dialect_classifier.predict(audio)
+        if probs is None:
+            final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
+            model_desc = f"whisper-{checkpoint['encoder']} + head"
+            notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
+        else:
+            final_result = probs
+            model_ready, notice = True, ""
+            model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
+    return transcript, final_result, model_ready, model_desc, notice
+
+
 @app.post("/api/analyze", response_model=AnalysisResponse)
 async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_db)):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_file:
@@ -154,29 +187,13 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
         raise HTTPException(status_code=413, detail=_too_large_detail())
 
     try:
-        # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
-        audio = whisper.load_audio(temp_file_path)
-
-        # 1. STT (Whisper)
-        result = whisper_model.transcribe(audio, language="ko")
-        transcript = result.get("text", "").strip()
-        if not transcript:
-            transcript = "소리 없음"
-
-        # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
-        model_ready, model_desc = False, "학습된 모델 없음"
-        notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
-        final_result = dict(DEMO_RESULT)
-        if dialect_classifier is not None:
-            probs, n_clips = dialect_classifier.predict(audio)
-            if probs is None:
-                final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
-                model_desc = f"whisper-{checkpoint['encoder']} + head"
-                notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
-            else:
-                final_result = probs
-                model_ready, notice = True, ""
-                model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
+        # 무거운 계산은 스레드에서, 한 번에 하나씩 돌립니다.
+        #   - 이벤트 루프를 막지 않아 분석 중에도 /api/history, /api/health 가 바로 응답합니다.
+        #   - CPU 1개짜리 서버에서 여러 분석이 동시에 돌며 서로 느려지거나 메모리를 넘기지 않게 합니다.
+        async with _analysis_lock:
+            transcript, final_result, model_ready, model_desc, notice = await run_in_threadpool(
+                _run_analysis, temp_file_path
+            )
         confidence = max(final_result.values()) if model_ready else 0.0
 
         # 3. 데이터베이스에 기록 저장

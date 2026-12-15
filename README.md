@@ -88,11 +88,40 @@ curl http://localhost:8000/api/health
 - 학습된 모델을 쓰려면 `backend/models/dialect_whisper_head.pt`를 넣고 그 모델이 쓴 크기로 빌드하세요: `docker build --build-arg WHISPER_MODEL=base -t malssimap-api backend`. (`models/`는 git에 올라가지 않으므로 GitHub에서 바로 빌드하는 호스팅에는 따로 넣어야 합니다.)
 - SQLite 기록은 컨테이너 안에 저장돼서, 다시 배포하거나 재시작하면 사라집니다.
 
-GitHub 저장소에서 바로 빌드하는 호스팅이라면 **작업 폴더(빌드 경로)를 `backend`**로, 빌드 방식을 **Dockerfile**로, 포트를 **8000**으로 정하면 됩니다. Google Cloud Run이라면 로컬에서 한 줄로 올릴 수 있습니다.
+GitHub 저장소에서 바로 빌드하는 호스팅이라면 **작업 폴더(빌드 경로)를 `backend`**로, 빌드 방식을 **Dockerfile**로, 포트를 **8000**으로 정하면 됩니다.
+
+#### Google Cloud Run에 올리기
+브라우저의 [Cloud Shell](https://shell.cloud.google.com)에는 `gcloud`가 깔려 있어서 따로 설치할 것이 없습니다. 결제가 켜진 프로젝트가 필요합니다.
 ```bash
+git clone https://github.com/jayun1218/MalssiMap.git && cd MalssiMap
+gcloud config set project <프로젝트 ID>
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+
 gcloud run deploy malssimap-api --source backend --region asia-northeast3 \
-  --memory 2Gi --cpu 1 --allow-unauthenticated
+  --memory 2Gi --cpu 1 --cpu-boost \
+  --concurrency 4 --min-instances 0 --max-instances 2 --timeout 300 \
+  --update-env-vars OMP_NUM_THREADS=1,MALSSI_MAX_UPLOAD_MB=20 \
+  --allow-unauthenticated
 ```
+- `--source backend`: `backend/Dockerfile`로 Cloud Build가 이미지를 만들어 Artifact Registry(`cloud-run-source-deploy`)에 저장합니다. 업로드에서 뺄 파일은 `backend/.gcloudignore`에 있습니다.
+- `--memory 2Gi`: PyTorch와 Whisper가 1GB 남짓을 씁니다. 512Mi나 1Gi로는 뜨지 않을 수 있습니다.
+- `--cpu-boost`: 컨테이너가 뜨는 동안 CPU를 2개로 늘려 콜드 스타트를 줄입니다 (그 시간만큼 과금).
+- `--min-instances 0`: 아무도 안 쓰면 꺼져서 비용이 들지 않지만, 다음 첫 요청은 컨테이너가 뜨는 동안 기다립니다. 발표처럼 꼭 빨라야 할 때만 잠깐 `--min-instances 1`로 바꾸세요 (켜 둔 시간만큼 과금).
+- `--concurrency 4`: 분석은 서버 안에서 한 번에 하나씩 돌고, 그동안 기록 조회 같은 가벼운 요청은 바로 응답합니다. `--max-instances 2`는 비용 상한 역할을 합니다.
+- `OMP_NUM_THREADS=1`: CPU 1개에 맞춰 PyTorch 스레드 수를 고정합니다.
+- 서울(`asia-northeast3`)은 Tier 2 리전이라 무료 사용량이 Tier 1 리전보다 조금 덜 덮입니다.
+- 결제 계정에 예산 알림을 걸어 두면 예상치 못한 비용을 막을 수 있습니다.
+
+배포가 끝나면 주소를 확인하고, 프론트 주소가 생긴 뒤 CORS를 넣습니다.
+```bash
+gcloud run services describe malssimap-api --region asia-northeast3 --format 'value(status.url)'
+curl "$(gcloud run services describe malssimap-api --region asia-northeast3 --format 'value(status.url)')/api/health"
+
+# 프론트 배포 뒤
+gcloud run services update malssimap-api --region asia-northeast3 \
+  --update-env-vars MALSSI_CORS_ORIGINS=https://<프론트 주소>
+```
+코드를 고친 뒤에는 같은 `gcloud run deploy` 명령을 다시 실행하면 새 버전이 올라갑니다. `--update-env-vars`는 이미 넣은 `MALSSI_CORS_ORIGINS` 같은 값을 지우지 않고 더하기만 합니다.
 
 ### 2. 프론트 (Vercel 등)
 1. 저장소를 가져오고 **Root Directory를 `frontend`**로 정합니다.
