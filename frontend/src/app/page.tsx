@@ -15,6 +15,10 @@ import {
 type AnalysisResult = {
   transcript: string;
   confidence: number;
+  // false 면 학습된 모델이 없어서 예시 결과 (백엔드 /api/analyze)
+  model_ready?: boolean;
+  model?: string;
+  notice?: string;
   result: {
     gyeongsang: number;
     jeolla: number;
@@ -381,6 +385,11 @@ export default function Home() {
                 <h2 className={`text-5xl md:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r ${titleData.color} pb-2`}>
                   {titleData.title}
                 </h2>
+                {result.model_ready === false && (
+                  <p className="mt-4 text-sm text-amber-300/90">
+                    {result.notice || "아직 학습된 모델이 없어 예시 결과를 보여 드려요."}
+                  </p>
+                )}
               </div>
             </div>
 

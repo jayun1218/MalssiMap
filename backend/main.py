@@ -2,11 +2,6 @@ import os
 import shutil
 import tempfile
 import whisper
-import numpy as np
-import librosa
-import torch
-import torch.nn as nn
-import json
 from fastapi import FastAPI, File, UploadFile, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -17,6 +12,7 @@ from datetime import datetime
 # DB 설정 가져오기
 import models
 from regions import REGIONS, NUM_CLASSES
+from dialect_model import DialectClassifier, load_checkpoint
 from database import engine, get_db
 
 # 테이블 자동 생성
@@ -36,80 +32,62 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-print("Loading Whisper model...")
-whisper_model = whisper.load_model("tiny")
+# ---------------------------------------------------------------------------
+# 모델 로드
+#   - STT와 방언 분류가 같은 Whisper 모델을 공유합니다.
+#   - 학습된 헤드(models/dialect_whisper_head.pt)가 있으면 그 체크포인트에 적힌 Whisper 크기를,
+#     없으면 MALSSI_WHISPER_MODEL(기본 tiny)을 씁니다.
+# ---------------------------------------------------------------------------
+MODEL_PATH = os.environ.get("MALSSI_MODEL_PATH", os.path.join("models", "dialect_whisper_head.pt"))
+
+checkpoint = None
+if os.path.exists(MODEL_PATH):
+    try:
+        checkpoint = load_checkpoint(MODEL_PATH)
+    except Exception as e:
+        print(f"❌ 방언 모델 체크포인트를 읽지 못했습니다 ({MODEL_PATH}): {e}")
+
+whisper_size = checkpoint["encoder"] if checkpoint else os.environ.get("MALSSI_WHISPER_MODEL", "tiny")
+print(f"Loading Whisper model '{whisper_size}'...")
+whisper_model = whisper.load_model(whisper_size)
 print("Whisper model loaded!")
 
-# Multimodal Fusion 모델 정의
-class MultimodalFusion(nn.Module):
-    def __init__(self, vocab_size, num_classes=NUM_CLASSES):
-        super(MultimodalFusion, self).__init__()
-        self.audio_net = nn.Sequential(
-            nn.Conv2d(1, 16, kernel_size=3, padding=1),
-            nn.BatchNorm2d(16),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(16, 32, kernel_size=3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(),
-            nn.AdaptiveAvgPool2d((1, 1))
-        )
-        self.audio_fc = nn.Sequential(
-            nn.Linear(32, 32),
-            nn.ReLU()
-        )
-        self.text_emb = nn.Embedding(vocab_size, 16, padding_idx=0)
-        self.text_fc = nn.Sequential(
-            nn.Linear(16, 16),
-            nn.ReLU()
-        )
-        self.classifier = nn.Sequential(
-            nn.Linear(48, 32),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(32, num_classes)
-        )
-
-    def forward(self, audio, text):
-        a = self.audio_net(audio)
-        a = a.view(a.size(0), -1)
-        a_feat = self.audio_fc(a)
-        
-        t = self.text_emb(text)
-        t = torch.mean(t, dim=1)
-        t_feat = self.text_fc(t)
-        
-        fused = torch.cat((a_feat, t_feat), dim=1)
-        out = self.classifier(fused)
-        return out
-
-# Vocab 로드
-vocab_path = os.path.join("models", "vocab.json")
-char2idx = {}
-if os.path.exists(vocab_path):
-    with open(vocab_path, "r", encoding="utf-8") as f:
-        char2idx = json.load(f)
-vocab_size = len(char2idx) + 1 if char2idx else 100
-
-# 모델 로드
-mm_model = None
-model_path = os.path.join("models", "dialect_multimodal_model.pth")
-if os.path.exists(model_path):
+dialect_classifier = None
+if checkpoint is not None:
     try:
-        mm_model = MultimodalFusion(vocab_size=vocab_size, num_classes=NUM_CLASSES)
-        mm_model.load_state_dict(torch.load(model_path, map_location=torch.device('cpu'), weights_only=True))
-        mm_model.eval()
-        print(f"✅ Multimodal Fusion model loaded from {model_path}")
+        dialect_classifier = DialectClassifier.from_checkpoint(checkpoint, whisper_model)
+        valid = checkpoint.get("metrics", {}).get("valid", {})
+        acc = f" (검증 정확도 {valid['accuracy']*100:.1f}%)" if "accuracy" in valid else ""
+        print(f"✅ 방언 분류 모델 로드: {MODEL_PATH}, Whisper '{whisper_size}' 인코더{acc}")
     except Exception as e:
-        print(f"❌ Error loading Multimodal model: {e}")
-        mm_model = None
+        print(f"❌ 방언 분류 모델을 쓸 수 없습니다: {e}")
 else:
-    print("⚠️ No Multimodal model found. Will use dummy data.")
+    print(f"⚠️ 학습된 방언 모델({MODEL_PATH})이 없어 예시 결과를 돌려줍니다. "
+          "ml/08 → ml/09 로 학습하세요.")
+
+# 학습된 모델이 없을 때 돌려주는 예시 값 (model_ready=False 로 표시됨)
+DEMO_RESULT = {
+    "gyeongsang": 0.82,
+    "jeolla": 0.06,
+    "chungcheong": 0.04,
+    "gangwon": 0.03,
+    "jeju": 0.02,
+    "standard": 0.03,
+}
+
 
 class AnalysisResponse(BaseModel):
     transcript: str
+    # 가장 높은 지역의 확률 (모델이 없거나 소리가 없으면 0)
     confidence: float
+    # 6개 지역 확률 (합 1)
     result: Dict[str, float]
+    # False 면 학습된 모델이 없거나 소리를 못 찾아서 result 가 예시/균등 값
+    model_ready: bool = False
+    # 사용한 모델 설명 (예: "whisper-base + head")
+    model: str = ""
+    # model_ready 가 False 일 때 화면에 보여 줄 안내 문구
+    notice: str = ""
 
 class HistoryResponse(BaseModel):
     id: int
@@ -125,29 +103,6 @@ class HistoryResponse(BaseModel):
     class Config:
         from_attributes = True
 
-def extract_mel_spectrogram_for_inference(file_path, sr=22050, n_mels=128, max_len=130):
-    y, sr = librosa.load(file_path, sr=sr)
-    melspec = librosa.feature.melspectrogram(y=y, sr=sr, n_mels=n_mels)
-    melspec_db = librosa.power_to_db(melspec, ref=np.max)
-    
-    if melspec_db.shape[1] > max_len:
-        melspec_db = melspec_db[:, :max_len]
-    else:
-        pad_width = max_len - melspec_db.shape[1]
-        melspec_db = np.pad(melspec_db, pad_width=((0, 0), (0, pad_width)), mode='constant')
-        
-    melspec_db = np.expand_dims(melspec_db, axis=0) # Channel
-    melspec_db = np.expand_dims(melspec_db, axis=0) # Batch
-    return torch.tensor(melspec_db, dtype=torch.float32)
-
-def encode_text_for_inference(text, char2idx_map, max_len=20):
-    encoded = [char2idx_map.get(ch, 0) for ch in text]
-    if len(encoded) > max_len:
-        encoded = encoded[:max_len]
-    else:
-        encoded = encoded + [0] * (max_len - len(encoded))
-    return torch.tensor([encoded], dtype=torch.long) # Add Batch dimension
-
 @app.post("/api/analyze", response_model=AnalysisResponse)
 async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_db)):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_file:
@@ -155,32 +110,31 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
         temp_file_path = temp_file.name
 
     try:
+        # 오디오를 한 번만 디코딩해서 (ffmpeg, 16kHz 모노) STT와 방언 분류에 함께 씁니다
+        audio = whisper.load_audio(temp_file_path)
+
         # 1. STT (Whisper)
-        result = whisper_model.transcribe(temp_file_path, language="ko")
+        result = whisper_model.transcribe(audio, language="ko")
         transcript = result.get("text", "").strip()
         if not transcript:
             transcript = "소리 없음"
-        
-        # 2. Multimodal 추론
-        if mm_model is not None:
-            audio_tensor = extract_mel_spectrogram_for_inference(temp_file_path)
-            text_tensor = encode_text_for_inference(transcript, char2idx)
-            
-            with torch.no_grad():
-                logits = mm_model(audio_tensor, text_tensor)
-                probs = torch.softmax(logits, dim=1).squeeze().numpy()
-            
-            final_result = {cls_name: float(prob) for cls_name, prob in zip(REGIONS, probs)}
-        else:
-            final_result = {
-                "gyeongsang": 0.82,
-                "jeolla": 0.06,
-                "chungcheong": 0.04,
-                "gangwon": 0.03,
-                "jeju": 0.02,
-                "standard": 0.03
-            }
-            
+
+        # 2. 방언 분류 (Whisper 인코더 + 분류 헤드)
+        model_ready, model_desc = False, "학습된 모델 없음"
+        notice = "아직 학습된 모델이 없어 예시 결과를 보여 드려요."
+        final_result = dict(DEMO_RESULT)
+        if dialect_classifier is not None:
+            probs, n_clips = dialect_classifier.predict(audio)
+            if probs is None:
+                final_result = {region: 1.0 / NUM_CLASSES for region in REGIONS}
+                model_desc = f"whisper-{checkpoint['encoder']} + head"
+                notice = "목소리를 찾지 못했어요. 조금 더 크게 다시 녹음해 보세요."
+            else:
+                final_result = probs
+                model_ready, notice = True, ""
+                model_desc = f"whisper-{checkpoint['encoder']} + head ({n_clips}조각)"
+        confidence = max(final_result.values()) if model_ready else 0.0
+
         # 3. 데이터베이스에 기록 저장
         db_history = models.AnalysisHistory(
             transcript=transcript,
@@ -189,11 +143,14 @@ async def analyze_audio(file: UploadFile = File(...), db: Session = Depends(get_
         db.add(db_history)
         db.commit()
         db.refresh(db_history)
-        
+
         return AnalysisResponse(
             transcript=transcript,
-            confidence=0.87,
-            result=final_result
+            confidence=confidence,
+            result=final_result,
+            model_ready=model_ready,
+            model=model_desc,
+            notice=notice,
         )
     finally:
         if os.path.exists(temp_file_path):

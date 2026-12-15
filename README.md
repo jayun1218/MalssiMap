@@ -1,15 +1,15 @@
 # 말씨 지도 AI (Malssi Map AI) 🗺️🎙️
 
 사용자의 목소리를 분석하여 어떤 지역 방언(사투리)의 특징이 가장 많이 담겨있는지 알려주는 AI 웹 서비스입니다. 
-단순한 억양 분석을 넘어, STT(Speech-to-Text)로 추출한 텍스트 문맥과 오디오 스펙트로그램을 동시에 결합(Multimodal Fusion)하여 전국 6대 지역(경상도, 전라도, 충청도, 강원도, 제주도, 표준어)의 사투리 농도를 예측합니다. 
+한국어를 포함한 대규모 음성으로 사전학습된 Whisper 인코더가 뽑은 음성 특징 위에 작은 분류기를 얹어, 전국 6대 지역(경상도, 전라도, 충청도, 강원도, 제주도, 표준어)의 사투리 농도를 예측합니다. 
 분석 후에는 재미있는 '사투리 칭호 뱃지'가 부여되며, 최근 분석 기록들이 실시간으로 함께 공유됩니다!
 
 ## ✨ 주요 기능
 - **직접 녹음 및 파일 업로드**: 브라우저 마이크를 통한 실시간 녹음 및 오디오 파일 업로드 지원
-- **멀티모달 사투리 분석 딥러닝**:
-  - 오디오 파트: Librosa를 통한 Mel-Spectrogram 추출 및 PyTorch CNN 딥러닝 이미지 분류
-  - 텍스트 파트: OpenAI Whisper 모델 기반 STT(음성 인식) 및 Character Embedding
-  - 두 파트의 특징(Feature)을 결합(`torch.cat`)하여 최종 6개 지역(경상, 전라, 충청, 강원, 제주, 표준어) 확률 도출
+- **사전학습 음성 모델 기반 사투리 분석**:
+  - STT: OpenAI Whisper로 말한 문장을 받아 적음
+  - 방언 분류: 같은 Whisper 모델의 인코더(고정)에서 레이어별 음성 특징을 뽑고, 학습한 분류 헤드가 6개 지역 확률을 냄
+  - 긴 녹음은 5초 조각으로 나눠 조각별 결과를 합침
 - **UI 게임화 (Gamification)**: 사투리 농도(확률)에 따라 다이내믹하고 재치 있는 칭호 뱃지(예: `🔥 불타는 찐 갱상도 네이티브`, `🍊 뀰맛 나는 제주도 네이티브`) 부여 및 미려한 Glassmorphism 디자인 적용
 - **히스토리 공유 API**: SQLite 기반의 가벼운 데이터베이스를 연동하여 최근 분석된 다른 유저들의 말씨 기록을 카드 형태로 실시간 조회
 
@@ -25,7 +25,9 @@
 │   ├── src/app/          # 메인 UI, 칭호 게임화 로직 및 히스토리 조회 (page.tsx)
 │   └── ...
 ├── backend/              # FastAPI 백엔드 코드
-│   ├── main.py           # API 서버, 멀티모달 모델 인퍼런스, DB 연동
+│   ├── main.py           # API 서버, STT + 방언 분류 추론, DB 연동
+│   ├── dialect_model.py  # Whisper 인코더 + 6개 지역 분류 헤드
+│   ├── audio_utils.py    # 학습·추론 공통 오디오 처리
 │   ├── models.py         # SQLAlchemy DB 모델 정의
 │   ├── database.py       # SQLite 커넥션 설정
 │   ├── ml/               # 머신러닝 파이프라인 (더미생성 -> 전처리 -> 모델학습)
@@ -46,7 +48,7 @@ pip install -r requirements.txt
 # 서버 실행 (기본 포트: 8000)
 uvicorn main:app --reload
 ```
-서버 실행 시 초기 1회 Whisper 모델(`tiny`)이 다운로드 되며, SQLite DB(`malssi.db`)가 자동 생성됩니다.
+서버 실행 시 초기 1회 Whisper 모델이 다운로드 되며(학습된 방언 모델이 있으면 그 모델이 쓴 크기, 없으면 `tiny`), SQLite DB(`malssi.db`)가 자동 생성됩니다. 학습된 방언 모델(`models/dialect_whisper_head.pt`)이 없으면 `/api/analyze`는 예시 결과를 `model_ready: false`와 함께 돌려줍니다.
 
 ### 2. 프론트엔드 (Next.js) 실행
 새로운 터미널 창을 엽니다.
@@ -59,13 +61,29 @@ npm run dev
 ```
 이후 브라우저에서 `http://localhost:3000`에 접속하여 서비스를 이용할 수 있습니다.
 
-## 🧠 머신러닝 파이프라인 가이드 (6-Class Multimodal)
-실제 사투리 데이터로 딥러닝 모델을 처음부터 다시 훈련시키고 싶다면 `backend/ml/`의 스크립트들을 사용하세요.
+## 🧠 머신러닝 파이프라인 가이드 (Whisper 인코더 + 분류 헤드)
+Whisper 인코더는 그대로 두고(학습하지 않음) 그 위의 작은 분류 헤드만 학습합니다. 인코더 특징을 한 번 뽑아 두면 헤드 학습은 CPU에서도 몇 분이면 끝납니다.
 
-1. **데이터 준비**: `backend/data/raw` 폴더에 `.wav` 파일과 `metadata.csv`를 준비합니다. 실제 방언 데이터는 아래 'AI-Hub 방언 데이터로 학습 데이터 만들기' 절대로 `python ml/00_prepare_aihub.py`로 만들고, 테스트만 하려면 `python ml/01_generate_dummy.py`로 6개 지역 가짜 오디오를 만드세요. (01은 `metadata.csv`를 덮어쓰니 실제 데이터를 만든 뒤에는 돌리지 마세요.)
-2. **전처리 (Preprocess)**: `python ml/06_preprocess_multimodal.py` 를 실행하여 텍스트 토큰화(Vocab) 및 오디오 텐서화를 수행합니다.
-3. **학습 (Train)**: `python ml/07_train_multimodal.py` 를 실행하면 CNN + Text Embedding 퓨전 딥러닝 모델이 훈련되어 `models/dialect_multimodal_model.pth`에 저장됩니다. 
-4. 백엔드(FastAPI) 서버가 재시작되면 새로 학습된 모델이 즉시 적용됩니다!
+1. **데이터 준비**: `backend/data/raw`에 WAV와 `metadata.csv`를 만듭니다. 실제 방언 데이터는 아래 'AI-Hub 방언 데이터로 학습 데이터 만들기'대로 `python ml/00_prepare_aihub.py`로 만들고, 테스트만 하려면 `python ml/01_generate_dummy.py`로 6개 지역 가짜 오디오를 만드세요. (01은 `metadata.csv`를 덮어쓰니 실제 데이터를 만든 뒤에는 돌리지 마세요.)
+2. **특징 추출**: `python ml/08_extract_whisper_features.py --encoder base`
+   - `metadata.csv`의 `split` 열(화자 단위 train/valid)을 그대로 따릅니다.
+   - 결과: `data/processed/whisper_base_features.pt` (float16, 클립당 약 14KB)
+   - GPU가 없으면 CPU로 돌아갑니다. Whisper는 짧은 클립도 30초 창으로 계산해서 CPU에서는 오래 걸릴 수 있으니, 먼저 `--limit 300`으로 시간을 재 보세요.
+3. **헤드 학습**: `python ml/09_train_whisper_head.py --features data/processed/whisper_base_features.pt`
+   - 지역별 개수 차이를 가중치로 보정하고, 검증 macro F1이 가장 좋은 에포크를 저장합니다.
+   - 검증 정확도, macro F1, 화자 단위 정확도, 혼동 행렬을 출력하고 `models/dialect_whisper_head.metrics.json`에 저장합니다.
+   - 결과: `models/dialect_whisper_head.pt`
+4. 백엔드 서버를 다시 시작하면 새 모델이 적용되고, 체크포인트에 적힌 Whisper 크기로 STT도 함께 돌아갑니다.
+
+| Whisper 크기 | 인코더 파라미터 | 다운로드 | 언제 |
+|---|---|---|---|
+| `tiny` | 약 8M | 약 75MB | 빠르게 시험해 볼 때 |
+| `base` (기본) | 약 20M | 약 140MB | 노트북 CPU에서도 서비스 가능한 기본값 |
+| `small` | 약 88M | 약 460MB | GPU가 있고 정확도를 더 올리고 싶을 때 |
+
+크기를 바꾸면 08부터 다시 돌려야 합니다(특징 크기가 달라짐). 서버의 모델 경로는 `MALSSI_MODEL_PATH`, 학습된 모델이 없을 때의 Whisper 크기는 `MALSSI_WHISPER_MODEL` 환경 변수로 바꿀 수 있습니다.
+
+예전 CNN 파이프라인(`04`~`07`)은 비교용으로 남겨 두었지만 서버는 더 이상 그 모델(`dialect_multimodal_model.pth`)을 읽지 않습니다.
 
 ## 🎙️ AI-Hub 방언 데이터로 학습 데이터 만들기
 
@@ -130,7 +148,7 @@ python ml/00_prepare_aihub.py --input ~/aihub/한국인대화음성 \
 | `--overwrite` | 꺼짐 | 기존 `metadata.csv`를 덮어씀 |
 
 ### 4. 테스트
-실제 데이터 없이, 공개 문서의 라벨 형식을 흉내 낸 가짜 데이터로 파이프라인을 끝까지 돌려 봅니다.
+실제 데이터 없이, 공개 문서의 라벨 형식을 흉내 낸 가짜 데이터로 파이프라인을 끝까지 돌려 봅니다. Whisper 헤드 테스트(`test_whisper_head.py`)는 무작위 가중치의 작은 Whisper 인코더로 08 → 09 → 서버 추론까지 확인하며, 사전학습 가중치를 받지 않습니다(torch와 openai-whisper가 없으면 건너뜀).
 ```bash
 cd backend
 python -m unittest discover -s ml/tests -v
